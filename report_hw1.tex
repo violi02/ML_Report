@@ -1,0 +1,478 @@
+\documentclass[9pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+\title{Machine Learning Homework 2025}
+\author{Viola Licata 2244118}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+The objective of this project is to learn a data driven approximation of the function
+\begin{equation}
+    \mathbf{f(x, q, dx)} = \mathbf{dq},
+\end{equation}
+which maps the robot's current state and a desired end–effector displacement into the corresponding joint displacement command.
+
+More specifically:
+\begin{itemize}
+    \item $\mathbf{x} \in \mathbb{R}^n$ is the current end–effector position,
+    \item $\mathbf{q} \in \mathbb{R}^m$ is the current joint configuration,
+    \item $\mathbf{dx} \in \mathbb{R}^n$ is the desired displacement of the end–effector,
+    \item $\mathbf{dq} \in \mathbb{R}^m$ is the joint displacement required to achieve it.
+\end{itemize}
+
+Instead of relying on analytical kinematics or deriving inverse models by hand, we directly learn this mapping from data. 
+
+To evaluate how learning performance scales with system dimensionality, the assignment is divided into three problems:
+\begin{itemize}
+    \item \textbf{Problem 1}: $\mathbf{x} \in \mathbb{R}^{2}$, $\mathbf{q} \in \mathbb{R}^{3}$  
+    \\Input dimension: $\mathbb{R}^{7}$, Output dimension: $\mathbb{R}^{3}$  
+
+    
+    \item \textbf{Problem 2}: $\mathbf{x} \in \mathbb{R}^{3}$, $\mathbf{q} \in \mathbb{R}^{4}$  
+    \\Input dimension: $\mathbb{R}^{10}$, Output dimension: $\mathbb{R}^{4}$  
+
+    
+    \item \textbf{Problem 3}: $\mathbf{x} \in \mathbb{R}^{3}$, $\mathbf{q} \in \mathbb{R}^{6}$  
+    \\Input dimension: $\mathbb{R}^{12}$, Output dimension: $\mathbb{R}^{6}$  
+
+\end{itemize}
+
+Across all three tasks, the learning objective is identical, but the dimensionality of the regressors changes significantly. Linear models, Support Vector Regression, Random Forests, and Neural Networks are evaluated to investigate how model performance evolves as the number of degrees of freedom increases.
+
+\section{Dataset Description}
+
+The assignment provides three datasets of increasing dimensionality, named
+\texttt{Reacher3}, \texttt{Reacher4}, and \texttt{Reacher6}.  
+Each dataset contains samples of the form:
+
+\[
+[\mathbf{x},\, \mathbf{q},\, \mathbf{dx}] \;\longrightarrow\; \mathbf{dq},
+\]
+
+where:
+\[
+\mathbf{x} \in \mathbb{R}^{d}, \qquad
+\mathbf{q} \in \mathbb{R}^{m}, \qquad
+\mathbf{dx} \in \mathbb{R}^{d}, \qquad
+\mathbf{dq} \in \mathbb{R}^{m}.
+\]
+\\
+All datasets were provided with the assignment and no additional data was
+acquired from the simulator.
+For all problems, the original training sets were split into training and validation subsets (80/20). \texttt{StandardScaler} was fitted on the training data and applied to validation and test sets. Hyperparameters were selected using 3 fold cross‑validation on the training set (for SVR and Random Forest), while neural networks were trained 
+with early stopping on the validation loss using the Adam optimizer.
+
+\section{Problem 1: Reacher3}
+
+The first task focuses on the \texttt{Reacher3} dataset, which describes a planar
+robotic arm with $d = 2$ end-effector coordinates and $m = 3$ joint angles.
+Each sample has the structure:
+\[
+[\mathbf{x},\, \mathbf{q},\, \mathbf{dx}] \in \mathbb{R}^{7}
+\quad\longrightarrow\quad
+\mathbf{dq} \in \mathbb{R}^{3}.
+\]
+
+The dataset size is:
+\[
+\text{Train set: } 15000 \times 10, \qquad
+\text{Test set: } 1000 \times 10.
+\]
+
+The input features consist of the end-effector position $(x, y)$, the three joint
+angles, and the desired displacement $(dx, dy)$ of the end-effector.  
+The target $\mathbf{dq}$ represents the joint displacement required to achieve
+the desired motion. \\
+
+\subsection{Preprocessing}
+
+All input features and target outputs were standardized using
+\texttt{StandardScaler} to ensure balanced numerical scales:
+
+\[
+\tilde{\mathbf{x}} = \frac{\mathbf{x} - \mu_x}{\sigma_x},
+\qquad
+\tilde{\mathbf{dq}} = \frac{\mathbf{dq} - \mu_{dq}}{\sigma_{dq}}.
+\]
+
+Standardization is important because the three components
+$\mathbf{x}$, $\mathbf{q}$ and $\mathbf{dx}$ have different ranges and units,
+which would otherwise lead to unstable or biased optimization.
+
+\subsection{Linear Regression}
+
+As a first baseline, a standard \textit{Linear Regression} model was trained to predict
+the joint variations $dq$ from the input vector 
+$[x,\, q,\, dx]$.  
+This model assumes a linear relationship between the inputs and outputs, and therefore
+it provides a lower-bound reference for the complexity required to solve the task.
+
+The regression model was fitted independently for each output dimension.  
+Since the mapping between end-effector displacements and joint variations is highly 
+non-linear, the model is expected to underfit; it allows us to quantify 
+how far linear predictor is from solving the inverse kinematics problem.
+
+The Linear Regression model exhibits clear underfitting, with low coefficients of
+determination \(R^2\) and predictions concentrated around the mean.  
+After standardization of both features and targets, the model achieves MAE of approximately \(0.036\), \(0.036\) and \(0.038\), RMSE of
+approximately \(0.043\), \(0.044\) and \(0.046\), and \(R^2\) scores close to zero for
+\(dq_1\), \(dq_2\) and \(dq_3\), respectively, on the test set, indicating that the
+linear predictor explains only a fraction of the variance and is therefore
+insufficient to solve the inverse kinematics task.
+
+This confirm that a linear model is not 
+enough to capture the non linearity of the problem.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{linreg_reacher3.png}
+\caption{True vs.\ predicted joint variations for Linear Regression on the \texttt{Reacher3} dataset}
+\label{fig:linreg_reacher3}
+\end{figure}
+
+\subsection{Support Vector Regression (SVR)}
+
+As a first non-linear model, an SVR with RBF kernel was trained on the Reacher3
+dataset using \texttt{MultiOutputRegressor}. Inputs and targets were standardized,
+and the base configuration used $C = 1.0$, $\varepsilon = 0.1$, and
+\texttt{gamma='scale'}. On the validation set, the SVR achieves a MAE of approximately $0.021$, a root mean squared error of approximately
+$0.028$, and an $R^2$ score of about $0.65$, indicating that the model explains a
+large fraction of the variance. On the test set, the performance remains
+consistent, with MAE $\approx 0.025$, RMSE $\approx 0.033$, and
+$R^2 \approx 0.51$. Compared to Linear Regression, SVR substantially reduces
+MAE/RMSE and increases the $R^2$ scores, confirming that a kernelized model is
+better suited to capture the non-linear mapping between
+$[\mathbf{x}, \mathbf{q}, \mathbf{dx}]$ and $\mathbf{dq}$.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{svr_reacher3.png}
+\caption{SVR predictions vs.\ ground truth for the three joint outputs on \texttt{Reacher3}}
+\label{fig:svr_reacher3}
+\end{figure}
+\subsection{SVR Hyperparameter Tuning}
+
+To further improve performance, a small grid search was performed on $C \in {10, 50}$ and $\varepsilon \in {0.1, 0.01}$ (with \texttt{gamma='scale'}) using 3 fold cross–validation, maximizing the mean $R^2$ score. The tuned model achieves lower errors and higher $R^2$ values than the baseline SVR, indicating a better fit to the non linear robot kinematics without evident overfitting.
+
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{svr_tuned_reacher3.png}
+\caption{Tuned SVR predictions vs.\ ground truth for the three joint outputs on \texttt{Reacher3}}
+\label{fig:svr_tuned_reacher3}
+\end{figure}
+
+\subsection{Neural Network}
+
+A feed–forward neural network with one hidden layer of 32 ReLU and a linear
+output layer was trained to model the problem. All inputs and targets were
+standardized, and Early Stopping (patience = 10) was used to prevent overfitting.
+The model was optimized with the Adam optimizer (learning rate \(0.001\)) and
+trained using an internal validation split of the training set to monitor the
+validation loss.
+
+On the test set, the network achieves low errors (MAE \(\approx 0.036\),
+RMSE \(\approx 0.044\)), indicating a better fit than Linear Regression and SVR in
+terms of prediction accuracy. However, the \(R^2\) scores remain relatively low
+(\(0.08\)–\(0.14\)), suggesting that a fraction of the joint
+variation cannot be fully inferred from \((\mathbf{x},\mathbf{q},\mathbf{dx})\)
+alone.
+
+The training loss decreases rapidly during the first few epochs and then remains almost flat around a relatively high value, 
+indicating limited learning capacity of the network. 
+The validation loss stays consistently higher than the training loss 
+and shows a slight upward trend in the later epochs, suggesting the start of overfitting and confirming that early stopping prevents further degradation of generalization performance.
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{loss_reacher3}
+\caption{Neural Network predictions vs.\ ground truth for the three joint increments in \texttt{Reacher3}}
+\label{fig:nn_reacher3}
+\end{figure}
+\subsection{Discussion and Conclusions for Problem 1}
+
+Problem 1 required learning the mapping $\mathbf{dq}$ from the robot state $(\mathbf{x},\mathbf{q})$ and desired displacement $\mathbf{dx}$ for a low dimensional 3-DoF system. Linear Regression showed clear underfitting, with low $R^2$ scores and predictions concentrated around the mean, confirming that the Jacobian based mapping is strongly non linear.
+
+SVR with an RBF kernel significantly improved accuracy, achieving higher $R^2$ values and lower MAE/RMSE by
+modelling non linear relations between $[\mathbf{x},\mathbf{q},\mathbf{dx}]$ and $\mathbf{dq}$. 
+The neural network obtained the lowest overall errors and the most stable performance across folds, indicating the best generalization among the tested models. However, the $R^2$ values remained relatively small, suggesting that the limited input dimensionality does not fully determine the joint increments and that part of the variability is difficult to learn.
+\\
+To assess the robustness of the best model, the tuned SVR with RBF kernel
+($C = 50$, $\epsilon = 0.01$, $\gamma = \text{scale}$) was also evaluated on a
+second variant of the Reacher3 dataset using the same hyperparameters and
+preprocessing pipeline. On this dataset the model attains MAE $\approx 0.029$,
+RMSE $\approx 0.040$ and $R^{2} \approx 0.60$, which are only slightly worse
+than the results on the original Reacher3 set. This confirms that the SVR model
+generalizes reasonably well across different realizations of the 3-DoF reacher
+trajectories and that its good performance is not specific to a single dataset
+instance.
+
+\section{Problem 2: Reacher4}
+The second task involves the \texttt{Reacher4} dataset, which describes a 4–DoF robotic arm operating in 3D space. Each sample has the structure:   
+\[
+[\mathbf{x},\, \mathbf{q},\, \mathbf{dx}] \in \mathbb{R}^{10}
+\quad\longrightarrow\quad
+\mathbf{dq} \in \mathbb{R}^{4}.
+\]
+The dataset size is:
+\[
+\text{Train set: } 12010 \times 14, \qquad
+\text{Test set: } 1057 \times 14.
+\]
+  
+
+\subsection{Preprocessing}
+Like in Problem 1, all input features and target outputs were standardized using \texttt{StandardScaler} to ensure balanced numerical scales.
+
+\subsection{Linear Regression}
+
+As in Problem~1, a standard Linear Regression model was trained to predict
+the joint variations $\mathbf{dq}$ from the input vector $[\mathbf{x},\,\mathbf{q},\,\mathbf{dx}]$.
+Since the mapping between end-effector displacements and joint variations is
+highly non-linear, the model is expected to underfit.
+
+On the training set the model achieves MAE $= 0.0385$, RMSE $= 0.0478$ and
+$R^2 = 0.16$, while on the validation set the performance is very similar
+(MAE $= 0.0383$, RMSE $= 0.0475$, $R^2 = 0.17$). On the test set the
+errors remain in the same range (MAE $= 0.0394$, RMSE $= 0.0493$) and the
+coefficient of determination drops to $R^2 \approx 0.14$, confirming that the
+linear model underfits the problem and can explain only a limited fraction of
+the variance in $\mathbf{dq}$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{linreg_reacher4.png}
+\caption{Linear Regression predictions for \texttt{Reacher4}}
+\label{fig:linreg_reacher4}
+\end{figure}
+
+\subsection{Support Vector Regression (SVR)}
+
+As in Problem~1, an SVR with RBF kernel was trained on the Reacher4 dataset using
+\texttt{MultiOutputRegressor}. On the validation set, the SVR attains
+MAE $= 0.0234$, RMSE $= 0.0332$ and $R^2 = 0.59$, while on the test set
+it achieves MAE $= 0.0247$, RMSE $= 0.0351$ and $R^2 = 0.56$. Compared to Linear
+Regression, SVR substantially reduces MAE/RMSE and increases the $R^2$ scores,
+confirming that a kernelized model is better suited to capture the non-linear
+mapping between $[\mathbf{x}, \mathbf{q}, \mathbf{dx}]$ and $\mathbf{dq}$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{svr_reacher4.png}
+\caption{Tuned SVR predictions for \texttt{Reacher4}}
+\label{fig:svr_tuned_reacher4}
+\end{figure}
+
+\subsection{SVR Hyperparameter Tuning}  
+A small grid search was performed on $C \in {10, 50}$ and $\varepsilon \in {0.1, 0.01}$ (with \texttt{gamma='scale'}) using 3 fold cross–validation, maximizing the mean $R^2$ score. The tuned model achieves lower errors and higher $R^2$ values than the baseline SVR, indicating a better fit to the non linear
+robot kinematics without evident overfitting.  
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{svr_tuned_reacher4.png}
+\caption{Tuned SVR predictions for \texttt{Reacher4}.}
+\label{fig:svr_tuned_reacher4}
+\end{figure}
+
+\subsection{Neural Network}
+The neural network architecture for Problem 2 is the same used in Problem 1: a single hidden layer with 32 ReLU and a 4‑dimensional linear output layer. The model is trained with the Adam optimizer (Adam learning rate \(0.001\)),
+batch size 32 and early stopping on the validation loss. Compared to SVR, the network struggles to match the best performance, confirming that for Reacher4 the RBF‑SVR remains the most effective model.
+The training loss decreases rapidly during the first few epochs and then remains almost
+flat around a relatively high value, which indicates a limited learning capacity of the
+network. The validation loss closely follows the training loss and does not show a clear
+upward trend, suggesting that the model does not suffer from strong overfitting. Early
+stopping mainly acts to avoid unnecessary training once the loss has stabilized.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{loss_reacher4}
+\caption{Neural Network predictions vs. ground truth for the four joint increments in Reacher4}
+\label{fig:nn_reacher4}
+\end{figure}
+
+\subsection{Discussion and Conclusions for Problem 2}
+The Reacher4 experiments show that predicting joint increments from end-effector states is a highly non-linear task, and simple models are not sufficient.
+
+The 4-DoF arm mainly explores the upper part of a spherical workspace, with unreachable regions below the base due to kinematic limits, which leads to a non uniform and depending on configuration mapping from \([\mathbf{x}, \mathbf{q}, \mathbf{dx}]\) to \(\mathbf{dq}\). Linear Regression clearly underfits, with predictions collapsing around the mean and low \(R^{2}\) scores, confirming that a single global linear model cannot capture the behavior of the robot.
+
+In contrast, SVR with an RBF kernel improves MAE/RMSE and \(R^{2}\), indicating that kernel methods are better for model the non-linear kinematics of Reacher4. The neural network still has high errors and near-zero \(R^{2}\), suggesting insufficient model capacity for this task.
+
+Overall, the SVR with RBF kernel provides the best trade-off between accuracy and robustness on this dataset, while more expressive neural architectures and possibly richer input representations would be required to outperform it on the 4-DoF reacher.
+\\
+To further assess the robustness of the best model for Problem~2, the tuned
+SVR with RBF kernel ($C = 50$, $\epsilon = 0.01$, $\gamma = \text{scale}$) was
+also evaluated on a second variant of the Reacher4 dataset using the same
+hyperparameters and preprocessing pipeline. On this dataset the model attains
+MAE $\approx 0.023$, RMSE $\approx 0.035$ and $R^{2} \approx 0.54$, which are
+slightly worse than the scores obtained on the original Reacher4 set
+($R^{2} \approx 0.63$). This indicates that, while the SVR remains the best
+performing model, its accuracy is somewhat sensitive to changes in the data
+distribution of the 4-DoF reacher trajectories.
+
+\section{Problem 3: Reacher6}
+The third task involves the \texttt{Reacher6} dataset, which describes a 6–DoF robotic arm operating in 3D space. Each sample has the structure:   
+\[
+[\mathbf{x},\, \mathbf{q},\, \mathbf{dx}] \in \mathbb{R}^{12}
+\quad\longrightarrow\quad
+\mathbf{dq} \in \mathbb{R}^{6}.
+\]
+The dataset size is: 
+\[
+\text{Train set: } 54219 \times 18, \qquad
+\text{Test set: } 2694 \times 18.
+\]
+
+
+\subsection{Preprocessing}
+Like in Problems 1 and 2, all input features and target outputs were standardized using \texttt{StandardScaler} to ensure balanced numerical scales.
+\subsection{Linear Regression}
+
+
+As in the previous problems, a standard Linear Regression model was trained to
+predict the joint variations $\mathbf{dq}$ from the input vector
+$[\mathbf{x},\, \mathbf{q},\, \mathbf{dx}]$. Although the average MAE and RMSE
+on the test set are relatively small, the coefficient of determination is very
+low for all joints, with $R^{2}$ values ranging from approximately $0.00$ to
+$0.11$. This indicates that the linear model explains only a small portion
+of the variance in the joint increments. The scatter plots confirm this
+behaviour: The predicted values stay nearly flat around zero and are only weakly aligned with the diagonal, 
+ndicating that the model hardly follows the true values.Overall, these results highlight that the
+underlying mapping is strongly non-linear and that a simple linear model is not
+expressive enough for the \texttt{Reacher6} inverse kinematics.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{linreg_reacher6.png}
+\caption{Linear Regression predictions vs.\ ground truth for the six joint increments in \texttt{Reacher6}}
+\label{fig:linreg_reacher6}
+\end{figure}
+\subsection{Random Forest}
+
+Support Vector Regression with an RBF kernel would in principle be well suited
+to capture non-linearities, but its computational cost does not scale well to
+this dataset (more than $50\,000$ samples), and the training time becomes
+prohibitive.
+
+Random Forest Regression offers a good compromise: it can model non-linear
+relationships through an ensemble of decision trees, scales better with the
+dataset size, and has a significantly lower training time than SVR. For these
+reasons, it is an appropriate model choice for the \texttt{Reacher6} problem.
+
+The obtained performance (MAE $\approx 0.044$, RMSE $\approx 0.053$ and
+$R^{2} \approx 0.32$ on both validation and test sets) shows that the Random
+Forest achieves relatively small prediction errors and explains a 
+fraction of the output variance, clearly improving over the linear regression
+baseline. At the same time, the moderate $R^{2}$ value indicates that the model
+still does not fully capture the complexity of the robot dynamics, so it should
+be regarded as a solid but not yet optimal non-linear baseline.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{random_forest.png}
+\caption{Random Forest predictions vs.\ ground truth for the six joint increments in \texttt{Reacher6}}
+\label{fig:rf_reacher6}
+\end{figure}
+
+The most relevant variables are the Cartesian coordinates
+and velocities of the end-effector ($x$, $y$, $dx$, $dy$), while the joint
+angles $q_i$ play a secondary role. This pattern is
+consistent with the intuition that the joint velocity increments are mainly
+driven by the task-space motion of the end-effector, modulated by the current
+robot configuration.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{rf_feature_importance.png}
+\caption{Feature importances from the Random Forest model on \texttt{Reacher6}}
+\label{fig:rf_importance}
+\end{figure}
+
+\subsection{Neural Network}
+
+The neural network model was trained using the Adam optimizer with early
+stopping based on the validation loss. On the test set it achieves
+MAE $= 0.0549$, RMSE $= 0.0642$, and $R^{2} \approx 0.02$, which is only
+slightly better than predicting the mean of the targets.
+
+These results indicate that, despite the deeper architecture and the use of
+regularization through early stopping,
+the chosen configuration is not able to effectively learn the complex inverse
+kinematics mapping of \texttt{Reacher6}. In this setting, the Random Forest model
+provides clearly better performance and should be considered the main non-linear
+baseline.
+
+
+The training and validation loss curves for the neural network on Reacher6 show that the optimization is not stable. For the first epochs, both losses remain almost flat and relatively high, indicating that the model learns very slowly. Around epoch 13--16, both training and validation losses suddenly explode and then drop again due to early stopping, which suggests that the chosen learning rate and architecture make the training dynamics unstable. This behaviour is consistent with the low \(R^{2}\) obtained on the test set and confirms that, in this configuration, the neural network struggles to properly fit the inverse kinematics mapping.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{nn_reacher6.png}
+\caption{Training and validation MSE loss for the neural network on \texttt{Reacher6}}
+\label{fig:nn_reacher6}
+\end{figure}
+\subsection{Ensemble Methods}
+
+To further improve performance, a simple weighted ensemble of the Random Forest
+and neural network was tested, combining their predictions with a higher weight
+on the Random Forest. The ensemble achieves MAE $= 0.0453$, RMSE $= 0.0545$ and
+$R^{2} \approx 0.29$ on the test set, which is better than the standalone
+neural network but slightly worse than the Random Forest alone, so it does not
+offer a clear advantage.
+
+\subsection{Discussion and Conclusions for Problem 3}
+Overall, the experiments on the Reacher6 inverse kinematics task show that simple Linear Regression is not able to model the complex non-linear mapping from \([\mathbf{x}, \mathbf{q}, \mathbf{dx}]\) to \(\mathbf{dq}\), with \(R^{2}\) values close to zero or even negative.
+Among the models that were actually trained, the Random Forest regressor provides the highest \(R^{2}\) values and the lowest MAE/RMSE scores, while keeping training time reasonable, and thus represents the most effective model for Reacher6 in this problem. Deeper neural networks, even with input/output standardization, early stopping and learning rate scheduling, obtained only modest performance, suggesting that the chosen architectures and optimization settings were not sufficient.
+
+A simple weighted ensemble of Random Forest and neural network slightly improved over the network alone but did not outperform the Random Forest. 
+\\
+The Random Forest regressor was also evaluated on a second variant of
+the Reacher6 dataset using the same hyperparameters and preprocessing
+pipeline. On this dataset the model attains MAE $\approx 0.032$, RMSE
+$\approx 0.044$ and $R^{2} \approx 0.26$, compared to MAE $\approx 0.044$,
+RMSE $\approx 0.054$ and $R^{2} \approx 0.31$ on the original Reacher6 set.
+Thus, while the absolute prediction errors are slightly smaller on the second
+dataset, the explained variance is marginally lower, suggesting that the data
+distribution is somewhat easier in magnitude but still highly non-linear. Overall,
+these results confirm that the Random Forest provides a robust non-linear
+baseline across different realizations of the 6-DoF reacher trajectories.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{l l c c c}
+\hline
+Problem & Best model & MAE [deg] & RMSE [deg] & $R^{2}$ \\
+\hline
+Problem 1 & SVR (RBF, tuned) & 1.16 & 1.60 & 0.65 \\
+Problem 2 & SVR (RBF, tuned) & 1.23 & 1.85 & 0.63 \\
+Problem 3 & Random Forest & 2.51 & 3.06 & 0.31 \\  % se converti 0.0439, 0.0535 in gradi (×57.3)
+\hline
+\end{tabular}
+\caption{Best test-set performance on dataset~1 for each problem}
+\label{tab:best_results}
+\end{table}
+
+\section{General Conclusions}
+
+This homework allowed us to compare linear models, kernel
+methods, tree ensembles and neural networks on inverse kinematics problems
+of increasing dimensionality. Overall, SVR with RBF kernel provided the best
+performance for the lower-dimensional Reacher3 and Reacher4 tasks, while a
+Random Forest regressor was more effective on the high-dimensional Reacher6
+dataset, where SVR and neural networks were either too expensive or difficult
+to train reliably. An unexpected result was the relatively poor performance of
+the tested neural architectures compared to simpler models, highlighting the
+importance of careful optimization and model selection.
+
+Possible extensions include exploring more advanced neural architectures (e.g.,
+deeper networks with regularization), trying gradient
+boosting methods, and acquiring additional data from the simulator to better
+cover sparse regions of the workspace.
+I used generative AI to improve the clarity of some sections of the reports and to deepen my understanding of random forests.
+
+\end{document}

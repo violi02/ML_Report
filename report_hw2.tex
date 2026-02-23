@@ -1,0 +1,264 @@
+\documentclass[9pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+
+\title{Machine Learning Homework 2 2025}
+\author{Viola Licata 2244118}
+\date{}
+
+
+\begin{document}
+\maketitle
+
+
+\section{Introduction}
+
+
+This homework addresses two supervised learning problems on image data in a robot soccer scenario: object classification and object localization via regression
+The first task is \emph{object classification}: given a cropped image patch containing a single object, the goal is to assign it to one of five semantic classes (\emph{ball}, \emph{robot}, \emph{goalpost}, \emph{unknown}, \emph{background}). 
+The second task is \emph{object localization via regression}: given the full RGB image and the object class, the model must predict the normalized coordinates of the centre of the corresponding bounding box, with a specific focus on locating the ball. 
+\\
+Formally, the two problems can be written as
+\[
+f_{\text{cls}} : I \rightarrow c, \qquad
+f_{\text{reg}} : (I, c) \rightarrow (\tilde{x}, \tilde{y}),
+\]
+where \(I\) denotes an RGB image, \(c\) is a discrete class label, and \((\tilde{x}, \tilde{y}) \in [0,1]^2\) are the normalized image coordinates of the object centre.
+
+
+The main objective is not only to obtain reasonable performance, but also to analyse how architectural choices and training strategies influence accuracy, generalization, and robustness. 
+For classification, the study focuses on a convolutional neural network trained on cropped object patches. 
+For regression, different convolutional models are evaluated on the full images, including versions with and without data augmentation, in order to understand how model capacity and regularization affect the quality of the predicted coordinates.
+
+
+The experiments are conducted using a unified TensorFlow/Keras pipeline that shares the same data loading and preprocessing stages for all models. 
+The models are evaluated on a separate validation set using standard performance metrics: accuracy and confusion matrices for classification, and mean squared error, mean absolute error, and pixel-space localization error for regression. 
+Beyond aggregate numbers, particular attention is paid to analysing error distributions and difficult cases, such as frames where the ball lies near the image borders or is partially occluded, with the aim of identifying the main failure modes and guiding possible future improvements.
+
+
+\section{Dataset and Preprocessing}
+
+
+The experiments are based on the SPQR robot soccer perception dataset provided with the homework. 
+Each sample consists of an RGB image acquired from an on–board camera during a robot soccer match and an annotation in CSV format. 
+For every object visible in an image, the CSV file specifies the image file name, the original resolution $(W, H)$, the object class label, and the bbox coordinates $(x_{\min}, y_{\min}, x_{\max}, y_{\max})$. 
+Multiple rows in the annotation table may therefore refer to the same image, each corresponding to a different object instance (ball, robot, goalpost, unknown object, or background region).
+
+
+\paragraph{Data cleaning:}
+An initial inspection revealed a mismatch between the number of annotated filenames in the CSV file and the number of JPEG files actually present in the image directory. 
+While the annotation file contained 3267 rows, only 2452 image files were found on disk. 
+To avoid runtime errors caused by missing files, all JPEG filenames were first collected from the image folder using \texttt{glob}, and the annotation dataframe was then filtered to retain only rows whose \texttt{filename} appears in this set. 
+After this cleaning step, every remaining annotation is guaranteed to have a corresponding image and the resulting dataframe is used as the starting point for both classification and regression.
+
+
+\paragraph{Train/Validation split:}
+Since multiple annotations may refer to the same image, splitting the dataset at the row level would risk information leakage: the same RGB frame could appear in both training and validation sets with different objects. 
+To avoid this issue, the split is performed at the \emph{image} level. 
+First, the set of unique image filenames is extracted from the cleaned annotation table and randomly shuffled using a fixed seed. 
+Then 80\% of the filenames are assigned to the training set and the remaining 20\% to the validation set. 
+All annotations corresponding to a given filename are placed in the same split, so that no image appears in both training and validation data. 
+The same image-level partition is reused for both the classification and the regression tasks.
+
+
+
+\paragraph{Classification preprocessing:}
+For the classification task, the goal is to predict the semantic class of an object (ball, robot, goalpost, unknown, or background) from its visual appearance.
+Each row of the annotation table is treated as an independent training example and processed as follows:
+\begin{enumerate}
+    \item the RGB image is loaded from disk;
+    \item the image is cropped using the ground truth bounding box $(x_{\min}, y_{\min}, x_{\max}, y_{\max})$, isolating a single object or region of interest;
+    \item the cropped patch is resized to a fixed spatial resolution of $64 \times 64$ pixels with three colour channels;
+    \item pixel values are converted to \texttt{float32} and normalized to the interval $[0,1]$.
+\end{enumerate}
+Class labels are mapped to integer indices $\{0,1,2,3,4\}$ corresponding to \texttt{\{ball, robot, goalpost, unknown, background\}} and are used with a sparse categorical cross entropy loss.
+The resulting dataset is implemented as a \texttt{tf.data} pipeline that reads the CSV rows, loads and preprocesses the images on the fly, shuffles the training set at each epoch, and applies batching and prefetching for efficient GPU utilisation.
+An inspection of the class histogram shows a strong imbalance, with the ball class being significantly more frequent than the others, which motivates the use of class dependent weights in a second training phase.
+
+
+
+\paragraph{Regression preprocessing:}
+For the regression task, the objective is to predict the position of the ball directly from the full image. 
+To this end, only annotations whose class label is \texttt{ball} are retained, while rows corresponding to the other classes are discarded. 
+For each remaining bounding box, the centre coordinates in pixel space are computed as
+\[
+x_{\text{mean}} = \frac{x_{\min} + x_{\max}}{2}, \qquad
+y_{\text{mean}} = \frac{y_{\min} + y_{\max}}{2},
+\]
+and then normalized with respect to the original image size,
+\[
+\tilde{x} = \frac{x_{\text{mean}}}{W}, \qquad
+\tilde{y} = \frac{y_{\text{mean}}}{H},
+\]
+yielding a two dimensional target vector $(\tilde{x}, \tilde{y}) \in [0,1]^2$ for each sample.
+In contrast to classification, no cropping is applied to the input: the full RGB image is loaded, resized to $64 \times 64$ pixels, converted to \texttt{float32}, and scaled to $[0,1]$. 
+This forces the network to rely on the global scene context to infer where the ball is located in the frame. 
+As for classification, the regression data are served through a \texttt{tf.data} pipeline with shuffling, batching, and prefetching; different regression models share exactly the same preprocessed inputs and targets, ensuring a fair comparison of their performance.
+
+
+\section{Object classification}
+
+
+
+\subsection{Baseline LeNet}
+
+
+The baseline classifier is a LeNet convolutional neural network trained on the cropped $64\times64$ RGB patches.
+The architecture follows the classic LeNet design with three convolutional blocks and a small fully connected head:
+two $5\times5$ convolutional layers with $6$ and $16$ filters respectively, each followed by $2\times2$ average pooling, 
+a third $5\times5$ convolution with $120$ filters, a dense layer with $84$ units, and a final softmax layer over the five classes.
+All hidden layers use the \texttt{tanh} activation and the model is optimised with Adam with learning rate $10^{-3}$, using sparse categorical cross entropy as loss and accuracy as the main metric.
+
+
+When trained on the imbalanced dataset without any class rebalancing, the network quickly converges to a degenerate solution that predicts almost always the majority class.
+On the validation set this baseline obtains an accuracy of about $0.60$, with a validation loss around $1.18$.
+The corresponding confusion matrix confirms that most validation samples are assigned to the dominant class, while minority classes (such as goalposts, robots, or background regions) are often misclassified, highlighting the negative impact of the class imbalance.
+
+
+
+\subsection{LeNet balanced training}
+
+
+To mitigate the imbalance, class weights are computed from the training set by taking the inverse frequency of each class and normalising them so that the average weight is close to one.
+These weights are passed to Keras through the \texttt{class\_weight} argument of \texttt{model.fit}, so that errors on minority classes (e.g.\ robots, goalposts, or background) contribute more strongly to the loss than errors on the majority ball class.
+The network architecture, optimiser and preprocessing are kept identical to the baseline, in order to isolate the effect of the reweighted loss.
+
+
+With class balanced training the LeNet model achieves a substantially better performance.
+The best validation accuracy over the training run reaches approximately $0.90$, with typical values around $0.81$ near the end of optimisation and a validation loss of about $0.56$.
+In contrast to the baseline, the new confusion matrix shows that all five classes achieve a meaningful level of recall, indicating that the model is no longer dominated by the majority class and is able to correctly distinguish balls, robots, goalposts, unknown objects and background regions in most validation examples.
+A few residual confusions remain, mainly between visually similar crops and in cases with partial occlusions, but overall the class balanced training significantly reduces the bias towards the dominant class and produces a robust object classifier.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{confusion_matrix.png}
+    \caption{Confusion matrix on the validation set for the LeNet classifier trained with class weights (five classes).}
+    \label{fig:cm_lenet_classweights}
+\end{figure}
+
+
+Figure~\ref{fig:lenet_baseline_curves} shows the training and validation accuracy and loss curves for the baseline LeNet.
+The model converges quickly in a few epochs, but the validation accuracy saturates around $0.60$ and the validation loss remains relatively high, consistently with the confusion matrix dominated by the majority ball class.
+
+
+Figure~\ref{fig:lenet_classweights_curves} reports the learning curves for the class weighted LeNet.
+In this case the validation accuracy steadily increases up to about $0.90$ while the validation loss drops below $0.4$, indicating both better generalisation and a more balanced behaviour across classes, as confirmed by the corresponding confusion matrix in Figure~\ref{fig:cm_lenet_classweights}.
+ 
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{lenet_baseline_curves.png}
+    \caption{Training and validation accuracy and loss for the baseline LeNet classifier.}
+    \label{fig:lenet_baseline_curves}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{lenet_classweights_curves.png}
+    \caption{Training and validation accuracy and loss for the LeNet classifier trained with class weights.}
+    \label{fig:lenet_classweights_curves}
+\end{figure}
+
+
+
+\section{Regression}
+
+\subsection{Regression models}
+
+The regression task aims at predicting the normalised coordinates $(\tilde{x}, \tilde{y}) \in [0,1]^2$ of the ball centre directly from the full RGB image.
+The same image level train/validation split used for classification is reused here, but only annotations with class label \texttt{ball} are retained; for each bounding box the centre coordinates are computed and normalised by the original image size, while the full frame is resized to $64\times64$ and scaled to $[0,1]$.
+The resulting dataset is served to all models through a shared \texttt{tf.data} pipeline that shuffles, batches and prefetches the data for efficient training.
+
+As a baseline, a small convolutional network is adopted, consisting of three convolutional blocks followed by a fully connected head.
+The backbone applies $5\times5$ convolutions with 6 and 16 filters and $3\times3$ convolutions with 32 filters, each followed by $2\times2$ average pooling, and the head contains a dense layer with 84 \texttt{ReLU} units and a final linear layer with two outputs.
+All regression models are trained with the Adam optimiser with learning rate $10^{-3}$, mean squared error (MSE) as loss function, and mean absolute error (MAE) as an additional metric, for 20 epochs on the training split.
+
+To study the impact of regularisation and model capacity, two variants of the baseline are considered.
+The first variant adds a data augmentation block composed of random horizontal flips, small rotations and zoom operations, applied only to the training images while the validation set is kept unchanged.
+The second variant increases the network capacity by stacking additional convolutional layers and enlarging the dense layers, while still using the same augmentation pipeline.
+All three models share the same preprocessing and training schedule, enabling a fair quantitative comparison.
+
+\subsection{Hyper-parameter search}
+
+Table~\ref{tab:reg_models} reports the training and validation MSE and MAE for the three regression CNNs.
+The base model without augmentation reaches a validation MSE of approximately $0.059$ and a MAE of about $0.185$ in the normalised coordinate space.
+Introducing data augmentation in the baseline architecture slightly increases the training error but reduces the validation MSE to around $0.048$ and the validation MAE to about $0.170$, indicating improved generalisation despite the noisier optimisation.
+The advanced architecture, despite its higher capacity, does not outperform the augmented baseline and even displays higher validation error, suggesting a tendency to overfit the limited dataset.
+
+For the best model (baseline CNN with data augmentation), a more detailed evaluation on the validation set yields an MSE of $0.048$, an RMSE of $0.22$, and a MAE of $0.17$ in normalised coordinates.
+On $64\times64$ images this corresponds to an average localisation error of roughly 11 pixels, which is adequate for coarse ball localisation in the considered robot soccer scenario.
+These results confirm that a relatively small network, combined with simple augmentation, is sufficient to capture the structure of the task without requiring a much deeper and more expensive architecture.
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lcccc}
+        \hline
+        Model & Train MSE & Val MSE & Train MAE & Val MAE \\
+        \hline
+        CNN base (no aug.)      & 0.0552 & 0.0593 & 0.1805 & 0.1852 \\
+        CNN base + augmentation & 0.0631 & 0.0540 & 0.2088 & 0.1779 \\
+        CNN advanced + aug.     & 0.0994 & 0.0669 & 0.2457 & 0.2143 \\
+        \hline
+    \end{tabular}
+    \caption{Comparison of regression CNNs on the validation set in terms of MSE and MAE.}
+    \label{tab:reg_models}
+\end{table}
+
+
+
+Beyond aggregate metrics, the spatial distribution of localisation errors is analysed on the validation set.
+Figure~\ref{fig:reg_error_hist} shows the histogram of the Euclidean error in pixel space for the best model, together with the mean and median values.
+Most samples lie between 50 and 250 pixels of error on the original $640\times480$ resolution, with a mean of about 165 pixels and a median of roughly 154 pixels, while a small number of outliers exhibits much larger errors.
+This long--tailed distribution indicates that the network usually predicts a position close to the true ball location but occasionally fails badly on difficult frames.
+
+To better understand these failure modes, the validation set is split into central and border regions according to the ground truth ball position.
+Figure~\ref{fig:reg_center_border} shows that the mean error in the central region is around 133 pixels, whereas it increases to nearly 199 pixels when the ball lies close to the image borders.
+The model is therefore significantly less accurate near the field boundaries, where the ball is often partially occluded, smaller, or affected by motion blur and strong perspective effects.
+Finally, qualitative examples with ground truth and predicted points overlaid on the images (Figure~\ref{fig:reg_qualitative}) confirm this trend: predictions are reasonably accurate when the ball is well visible in the central area, but become noisy and biased when only a small portion of the ball is present or when strong clutter is present in the background.
+\begin{figure}[H]
+    \centering
+    \includegraphics[height=6cm]{reg_error_hist.png}
+    \caption{Histogram of the Euclidean localisation error in pixel space on the validation set for the best regression model.}
+    \label{fig:reg_error_hist}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[height=6cm]{reg_center_border.png}
+    \caption{Error distribution for ball positions in the image centre versus near the borders.}
+    \label{fig:reg_center_border}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[height=6cm]{reg_qualitative.png}
+    \caption{Qualitative examples of predicted (red) and ground-truth (green) ball positions on validation images.}
+    \label{fig:reg_qualitative}
+\end{figure}
+
+Figure~\ref{fig:reg_error_hist} shows that the Euclidean localisation error is strongly skewed: most validation samples fall between roughly 50 and 250 pixels, with a mean error of about 165 pixels and a long tail of difficult examples with much larger errors.
+To better understand where the model struggles, Figure~\ref{fig:reg_center_border} separates predictions according to the ground-truth ball position and reveals a clear degradation near the image borders, where the mean error increases from approximately 133 pixels in the central region to almost 199 pixels at the borders.
+Qualitative visualisations in Figure~\ref{fig:reg_qualitative} confirm this pattern: predictions are typically accurate when the ball is well visible and centred in the field of view, whereas frames with small, occluded or truncated balls tend to produce large localisation errors.
+
+\section{Conclusions and future work}
+
+This homework studied two supervised perception tasks in a robot soccer scenario: object classification on cropped patches and ball localisation via regression on full images.
+On the classification side, a LeNet CNN trained on imbalanced data achieved only moderate performance, but the introduction of class dependent weights in the loss function led to a substantial improvement: the best validation accuracy reached about $0.90$ and the confusion matrix became much more balanced, with good recall for all three classes.
+This confirms that even simple architectures can perform well provided that dataset biases, such as class imbalance, are explicitly addressed during training.
+
+For the regression problem, several convolutional models were compared in terms of MSE and MAE, with and without data augmentation and with different network capacities.
+The experiments showed that a relatively small CNN combined with mild augmentation offers the best trade-off between bias and variance, achieving a validation MSE of approximately $0.048$ and an average localisation error of about 11 pixels on $64\times64$ images, while deeper models tended to overfit without improving accuracy.
+A detailed error analysis revealed that predictions are considerably more reliable when the ball is near the image centre than when it lies close to the borders, where occlusions, scale changes and perspective effects make the task intrinsically harder.
+
+Future work could explore more advanced architectures and training strategies to further improve robustness.
+Possible directions include using deeper backbones such as ResNet or EfficientNet initialised from ImageNet, adopting multi-task learning to jointly predict class and position, and incorporating uncertainty estimates or temporal information from video sequences.
+Data-centric improvements such as collecting additional examples for rare configurations (e.g. small or heavily occluded balls) and designing targeted augmentation for border cases could also help reduce the long tail of large localisation errors observed in the current models.
+
+\end{document}
